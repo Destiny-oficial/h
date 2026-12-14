@@ -1011,7 +1011,7 @@ async function mutate(sid, fn) {
 
 async function showMain(c, note = '') {
   const owner = c.role === 'owner' && !c.group ? '\n\nDueño: /premium ID · /quitarpremium ID · /premiums' : '';
-  await show(c, `${note ? note + '\n\n' : ''}<b>${esc(SITE_NAME)}</b>\nElige una opción.\nPara crear una serie rápido, pega su ficha (Título, Géneros, Estado, Sinopsis…).\nCapítulo rápido: /ep -e 4 -s voe -id CODIGO -ft none${owner}`, [
+  await show(c, `${note ? note + '\n\n' : ''}<b>${esc(SITE_NAME)}</b>\nElige una opción.\nPara crear una serie rápido, pega su ficha (Título, Géneros, Estado, Sinopsis…).\nCapítulo rápido: /ep -e 4 -s voe -id CODIGO -ft none\nVarios capítulos: /ep -s voe -e 1 -id AAA -e 2 -id BBB${owner}`, [
     [B('➕ Nueva serie', 'ns')],
     [B('📚 Mis series', 'ls:0')],
     [{ text: '🌐 Ver el sitio', url: c.origin }],
@@ -1531,20 +1531,41 @@ const EP_AYUDA = `<b>Agregar capítulo rápido</b>
 -id código del enlace (en tape va todo lo que sigue a /e/)
 -ft foto del capítulo: none (sin foto) o true (te la pido)
 
-Varios servidores en el mismo comando:
+Varios servidores en el mismo capítulo:
 <code>/ep -e 4 -s voe -id AAA -s tape -id BBB/video.mp4</code>
+
+Varios ID del mismo servidor (mismo capítulo):
+<code>/ep -e 4 -s voe -id AAA BBB CCC</code>
+
+<b>Varios capítulos en un solo comando</b>
+Cada -e empieza un capítulo nuevo y el servidor se hereda:
+<code>/ep -s voe -e 1 -id AAA -e 2 -id BBB -e 3 -id CCC</code>
+
+Con varios servidores por capítulo:
+<code>/ep -e 1 -s voe -id AAA -s tape -id BBB -e 2 -s voe -id CCC -s tape -id DDD</code>
+(en varios capítulos no se piden fotos)
 
 La serie es la última que abriste o creaste. Para otra: <code>-sr Nombre de la serie</code>
 También puedes poner un enlace completo en -id.`;
 
 function parseEpArgs(raw) {
   const toks = [...String(raw).matchAll(/"([^"]*)"|(\S+)/g)].map((m) => (m[1] !== undefined ? m[1] : m[2].replace(/^[\u2010-\u2015\u2212]+/, '-')));
-  const out = { servers: [] };
+  const out = { chapters: [] };
+  let cur = null; // capítulo que se está armando
+  let pending = null; // servidor que espera su -id
+  let lastKey = ''; // último servidor usado: se hereda en los siguientes -id y capítulos
   let i = 0;
   const take = () => {
     const v = [];
     while (i < toks.length && !EP_FLAGS.includes(String(toks[i]).toLowerCase())) v.push(toks[i++]);
     return v.join(' ').trim();
+  };
+  const chapter = () => {
+    if (!cur) {
+      cur = { n: undefined, title: '', servers: [] };
+      out.chapters.push(cur);
+    }
+    return cur;
   };
   while (i < toks.length) {
     const f = String(toks[i++]).toLowerCase();
@@ -1552,15 +1573,31 @@ function parseEpArgs(raw) {
     const v = take();
     if (f === '-e') {
       if (!/^\d{1,4}$/.test(v) || parseInt(v, 10) < 1) return { error: 'El número del capítulo (-e) debe ser un número, por ejemplo 4.' };
-      out.n = parseInt(v, 10);
+      const n = parseInt(v, 10);
+      if (cur && cur.n === undefined) cur.n = n; // -s/-id escritos antes del -e
+      else {
+        cur = { n, title: '', servers: [] };
+        out.chapters.push(cur);
+      }
     } else if (f === '-s') {
       if (!v) return { error: 'Falta el servidor después de -s.' };
-      out.servers.push({ key: v.toLowerCase(), id: '' });
+      if (pending && !pending.id) return { error: 'Cada -s necesita su -id.' };
+      pending = { key: v.toLowerCase(), id: '' };
+      lastKey = pending.key;
+      chapter().servers.push(pending);
     } else if (f === '-id') {
-      const last = out.servers[out.servers.length - 1];
-      if (!last || last.id) return { error: 'Cada -id va después de su -s. Ejemplo: -s voe -id CODIGO' };
-      if (!v) return { error: 'Falta el código después de -id.' };
-      last.id = v;
+      const ids = v.split(/\s+/).filter(Boolean);
+      if (!ids.length) return { error: 'Falta el código después de -id.' };
+      for (const id of ids) {
+        if (pending && !pending.id) {
+          pending.id = id;
+        } else if (lastKey) {
+          chapter().servers.push({ key: lastKey, id });
+        } else {
+          return { error: 'Cada -id va después de su -s. Ejemplo: -s voe -id CODIGO' };
+        }
+      }
+      pending = null;
     } else if (f === '-ft') {
       const x = v.toLowerCase();
       if (['none', 'no', 'n', 'false', '0'].includes(x)) out.ft = 'none';
@@ -1569,11 +1606,18 @@ function parseEpArgs(raw) {
     } else if (f === '-sr') {
       out.sr = v;
     } else if (f === '-t') {
-      out.title = v.slice(0, 120);
+      chapter().title = v.slice(0, 120);
     }
   }
-  if (!out.servers.length) return { error: 'Falta el servidor y el código: -s voe -id CODIGO' };
-  if (out.servers.some((x) => !x.id)) return { error: 'Cada -s necesita su -id.' };
+  if (!out.chapters.length || out.chapters.every((ch) => !ch.servers.length)) return { error: 'Falta el servidor y el código: -s voe -id CODIGO' };
+  if (out.chapters.some((ch) => !ch.servers.length)) return { error: 'Hay un capítulo (-e) sin servidor ni código.' };
+  if (out.chapters.some((ch) => ch.servers.some((x) => !x.id))) return { error: 'Cada -s necesita su -id.' };
+  if (out.chapters.length > 1) {
+    if (out.chapters.some((ch) => ch.n === undefined)) return { error: 'Con varios capítulos, cada uno necesita su -e.' };
+    const ns = out.chapters.map((ch) => ch.n);
+    if (new Set(ns).size !== ns.length) return { error: 'Repetiste un número de capítulo (-e) en el mismo comando.' };
+    if (out.chapters.length > 40) return { error: 'Máximo 40 capítulos por comando.' };
+  }
   return out;
 }
 
@@ -1596,6 +1640,19 @@ async function getLast(c) {
 }
 const setLast = (c, sid) => store().setJSON(lastKey(c), { sid, panel: c.msgId || 0 });
 
+function epServers(items) {
+  const servers = [];
+  for (const it of items) {
+    const key = EP_ALIAS[it.key] || it.key;
+    const url = /^https?:\/\//i.test(it.id) ? it.id : EP_HOSTS[key] ? EP_HOSTS[key](it.id.replace(/^\/+/, '')) : null;
+    if (!url) return { error: `No conozco el servidor «${esc(it.key)}». Usa: ${Object.keys(EP_HOSTS).join(', ')}.` };
+    const src = parseSource(url);
+    if (src.error) return { error: `${esc(src.error)} (${esc(trunc(url, 60))})` };
+    servers.push({ name: src.provider, kind: src.kind, provider: src.provider, embed: src.embed });
+  }
+  return { servers };
+}
+
 async function epCommand(c, msg, text) {
   const raw = text.replace(/^\/ep(@\w+)?/i, '').trim();
   const last = await getLast(c);
@@ -1616,16 +1673,41 @@ async function epCommand(c, msg, text) {
     if (!s) return show(c, '⚠️ Primero abre o crea una serie (Mis series), o agrega <code>-sr Nombre de la serie</code> al comando.');
   }
 
-  const servers = [];
-  for (const it of a.servers) {
-    const key = EP_ALIAS[it.key] || it.key;
-    const url = /^https?:\/\//i.test(it.id) ? it.id : EP_HOSTS[key] ? EP_HOSTS[key](it.id.replace(/^\/+/, '')) : null;
-    if (!url) return show(c, `⚠️ No conozco el servidor «${esc(it.key)}». Usa: ${Object.keys(EP_HOSTS).join(', ')}.`);
-    const src = parseSource(url);
-    if (src.error) return show(c, `⚠️ ${esc(src.error)} (${esc(trunc(url, 60))})`);
-    servers.push({ name: src.provider, kind: src.kind, provider: src.provider, embed: src.embed });
+  // convierte los códigos de cada capítulo en servidores reales (si uno falla, no se guarda nada)
+  const chapters = [];
+  for (const ch of a.chapters) {
+    const r = epServers(ch.servers);
+    if (r.error) return show(c, `⚠️ ${ch.n ? `Capítulo ${ch.n}: ` : ''}${r.error}`);
+    chapters.push({ n: ch.n, title: ch.title || '', servers: r.servers });
   }
 
+  /* varios capítulos en un solo comando: se guardan todos de una vez */
+  if (chapters.length > 1) {
+    const done = [];
+    const saved = await mutate(s.id, (ss) => {
+      for (const ch of chapters) {
+        const ex = ss.episodes.find((e) => e.n === ch.n);
+        if (ex) {
+          ex.servers = [...ex.servers, ...ch.servers].slice(0, 12);
+          if (ch.title) ex.title = ch.title;
+        } else {
+          ss.episodes.push({ n: ch.n, title: ch.title, thumb: '', servers: ch.servers, createdAt: new Date().toISOString() });
+        }
+        done.push(ch.n);
+      }
+      ss.episodes.sort((x, y) => x.n - y.n);
+    });
+    await clearState(c.key);
+    if (!saved) return showMain(c, 'Esa serie ya no existe.');
+    await setLast(c, s.id);
+    const total = chapters.reduce((t, ch) => t + ch.servers.length, 0);
+    await showSeries(c, s.id, `✅ ${done.length} capítulos guardados: ${done.join(', ')} (${total} servidores).`);
+    await tg('deleteMessage', { chat_id: c.chat, message_id: msg.message_id });
+    return;
+  }
+
+  /* un solo capítulo (con uno o varios servidores) */
+  const ch = chapters[0];
   // la foto puede venir pegada al comando (el comando va como pie de la foto)
   const traeImagen = (Array.isArray(msg.photo) && msg.photo.length) || (msg.document && String(msg.document.mime_type || '').startsWith('image/'));
   let thumb = '';
@@ -1638,7 +1720,7 @@ async function epCommand(c, msg, text) {
     }
   }
 
-  const d = { n: a.n, title: a.title || '', servers, thumb };
+  const d = { n: ch.n, title: ch.title, servers: ch.servers, thumb };
   if (a.ft === 'true' && !thumb) {
     // el capítulo se guarda cuando mandes la foto (o toques Omitir)
     const st = { flow: 'addep', sid: s.id, i: 3, d, panel: c.msgId, stitle: s.title };
