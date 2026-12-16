@@ -144,6 +144,8 @@ function uniqueSlug(list, title) {
 }
 
 const byNew = (a, b) => String(b.createdAt).localeCompare(String(a.createdAt));
+// número de serie (#idsr): #1 es la más antigua y las nuevas siguen la cuenta; solo cambia si borras una
+const numbered = (list) => [...list].sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
 
 function ago(iso) {
   const m = Math.floor((Date.now() - new Date(iso).getTime()) / 60000);
@@ -1011,7 +1013,7 @@ async function mutate(sid, fn) {
 
 async function showMain(c, note = '') {
   const owner = c.role === 'owner' && !c.group ? '\n\nDueño: /premium ID · /quitarpremium ID · /premiums' : '';
-  await show(c, `${note ? note + '\n\n' : ''}<b>${esc(SITE_NAME)}</b>\nElige una opción.\nPara crear una serie rápido, pega su ficha (Título, Géneros, Estado, Sinopsis…).\nCapítulo rápido: /ep -e 4 -s voe -id CODIGO -ft none\nVarios capítulos: /ep -s voe -e 1 -id AAA -e 2 -id BBB${owner}`, [
+  await show(c, `${note ? note + '\n\n' : ''}<b>${esc(SITE_NAME)}</b>\nElige una opción.\nPara crear una serie rápido, pega su ficha (Título, Géneros, Estado, Sinopsis…).\nCapítulo rápido: /ep -e 4 -s voe -id CODIGO -ft none\nVarios capítulos: /ep -s voe -e 1 -id AAA -e 2 -id BBB\nSubida masiva: /masivo · Series con número: /series${owner}`, [
     [B('➕ Nueva serie', 'ns')],
     [B('📚 Mis series', 'ls:0')],
     [{ text: '🌐 Ver el sitio', url: c.origin }],
@@ -1019,24 +1021,27 @@ async function showMain(c, note = '') {
 }
 
 async function showSeriesList(c, page) {
-  const list = (await load()).sort(byNew);
+  const all = await load();
+  const num = new Map(numbered(all).map((x, i) => [x.id, i + 1]));
+  const list = all.sort(byNew);
   if (!list.length) return show(c, 'Aún no hay series.', [[B('➕ Nueva serie', 'ns')], [B('⬅️ Menú', 'm')]]);
   const per = 8;
   const pages = Math.ceil(list.length / per);
   const pg = Math.min(Math.max(page, 0), pages - 1);
-  const rows = list.slice(pg * per, pg * per + per).map((s) => [B(trunc(s.title, 48), `s:${s.id}`)]);
+  const rows = list.slice(pg * per, pg * per + per).map((s) => [B(`#${num.get(s.id)} · ${trunc(s.title, 44)}`, `s:${s.id}`)]);
   const nav = [];
   if (pg > 0) nav.push(B('◀️', `ls:${pg - 1}`));
   if (pg < pages - 1) nav.push(B('▶️', `ls:${pg + 1}`));
   if (nav.length) rows.push(nav);
   rows.push([B('⬅️ Menú', 'm')]);
-  return show(c, `<b>Series</b> (${list.length}) · página ${pg + 1} de ${pages}`, rows);
+  return show(c, `<b>Series</b> (${list.length}) · página ${pg + 1} de ${pages}\nEl # es el número para usar en -sr (también: /series)`, rows);
 }
 
 async function showSeries(c, sid, note = '') {
-  const s = (await load()).find((x) => x.id === sid);
+  const all = await load();
+  const s = all.find((x) => x.id === sid);
   if (!s) return showMain(c, 'Esa serie ya no existe.');
-  const text = `${note ? note + '\n\n' : ''}<b>${esc(s.title)}</b>
+  const text = `${note ? note + '\n\n' : ''}<b>${esc(s.title)}</b> · <code>#${numbered(all).indexOf(s) + 1}</code>
 ${esc(meta(s))}
 Géneros: ${esc((s.genres || []).join(', ') || '—')}
 Episodios: ${(s.episodes || []).length}
@@ -1545,7 +1550,7 @@ Con varios servidores por capítulo:
 <code>/ep -e 1 -s voe -id AAA -s tape -id BBB -e 2 -s voe -id CCC -s tape -id DDD</code>
 (en varios capítulos no se piden fotos)
 
-La serie es la última que abriste o creaste. Para otra: <code>-sr Nombre de la serie</code>
+La serie es la última que abriste o creaste. Para otra: <code>-sr 15</code> (el # de /series) o <code>-sr Nombre de la serie</code>\nPara subir muchos capítulos de varias series: /masivo
 También puedes poner un enlace completo en -id.`;
 
 function parseEpArgs(raw) {
@@ -1622,6 +1627,11 @@ function parseEpArgs(raw) {
 }
 
 function buscarSerie(list, q) {
+  const num = String(q).trim().match(/^#?(\d{1,5})$/);
+  if (num) {
+    const hit = numbered(list)[Number(num[1]) - 1];
+    return hit ? { s: hit } : { error: `No existe la serie #${num[1]} (hay ${list.length}). Mira /series` };
+  }
   const norm = slugify(q);
   const s = list.find((x) => x.id === q) || list.find((x) => x.slug === norm) || list.find((x) => slugify(x.title) === norm);
   if (s) return { s };
@@ -1841,6 +1851,312 @@ async function onCallback(c, data) {
   return showMain(c);
 }
 
+
+/* ---------- /series y /masivo: subida masiva por número de serie ---------- */
+
+const MASIVO_AYUDA = `<b>Subida masiva</b>
+Manda un bloque por capítulo: el capítulo (-e), los servidores (-s y -id) y la serie por su número (-sr). Los números salen con /series.
+
+<code>-e 1 { -s voe -id AAA -s tape -id BBB -s file -id CCC -sr 15 },
+-e 2 { -s voe -id DDD -s tape -id EEE -sr 15 },
+-e 1 { -s voe -id FFF -sr 3 }</code>
+
+• Si un bloque no trae -sr, usa la serie del bloque anterior.
+• Si no trae -e, se agrega como el siguiente capítulo de esa serie.
+• Si el capítulo ya existe, se le suman los servidores nuevos (los repetidos se omiten).
+• También acepto un JSON o un archivo .json / .txt:
+<code>[{"sr":15,"e":1,"servers":{"voe":"AAA","tape":"BBB"}}]</code>
+• Si algo falla no se guarda nada y te digo qué corregir.
+
+Ahora mándame el bloque (o /cancelar para salir).`;
+
+const pick = (o, ...ks) => {
+  for (const k of ks) if (o[k] !== undefined && o[k] !== null && o[k] !== '') return o[k];
+  return undefined;
+};
+
+function rango(nums) {
+  const a = [...new Set(nums)].sort((x, y) => x - y);
+  const out = [];
+  for (let i = 0; i < a.length; ) {
+    let j = i;
+    while (j + 1 < a.length && a[j + 1] === a[j] + 1) j++;
+    out.push(j > i ? `${a[i]}-${a[j]}` : String(a[i]));
+    i = j + 1;
+  }
+  return out.join(', ');
+}
+
+// bloques con llaves: -e 1 { -s voe -id AAA -sr 15 },  (o una línea por capítulo, sin llaves)
+function looseEntries(t) {
+  const entries = [];
+  const errors = [];
+  const blocks = [];
+  if (!t.includes('{')) {
+    t.split(/\n+/).map((x) => x.trim().replace(/[,;]+$/, '')).filter(Boolean).forEach((src, i) => blocks.push({ label: `Línea ${i + 1}`, src }));
+  } else {
+    const re = /([^{}]*)\{([^{}]*)\}/g;
+    let m;
+    let last = 0;
+    while ((m = re.exec(t))) {
+      last = re.lastIndex;
+      blocks.push({ label: `Bloque ${blocks.length + 1}`, src: `${m[1].replace(/^[\s,;]+/, '')} ${m[2]}` });
+    }
+    if (t.slice(last).replace(/[\s,;]+/g, '')) errors.push('Hay texto suelto después del último bloque (¿falta una llave { } ?).');
+  }
+  for (const b of blocks) {
+    const a = parseEpArgs(b.src);
+    if (a.error) {
+      errors.push(`${b.label}: ${a.error}`);
+      continue;
+    }
+    for (const ch of a.chapters) entries.push({ n: ch.n, title: ch.title, sr: a.sr || '', items: ch.servers, label: b.label });
+  }
+  if (!blocks.length) errors.push('No encontré ningún bloque { } con capítulos.');
+  return { entries, errors };
+}
+
+function jsonServers(v) {
+  const items = [];
+  const push = (key, id) => {
+    if (id === undefined || id === null) return;
+    String(id).split(/\s+/).filter(Boolean).forEach((x) => items.push({ key: String(key || 'url').toLowerCase(), id: x }));
+  };
+  if (typeof v === 'string') {
+    if (/(^|\s)-s\b/i.test(v)) {
+      const a = parseEpArgs(v);
+      if (a.error) return { error: a.error };
+      a.chapters.forEach((ch) => items.push(...ch.servers));
+      return items.length ? { items } : { error: 'no trae servidores' };
+    }
+    v = [v];
+  }
+  if (Array.isArray(v)) {
+    for (const x of v) {
+      if (typeof x === 'string') {
+        const t = x.trim();
+        const m = t.match(/^([a-z]+)\s*[:=]\s*(\S+)$/i);
+        if (/^https?:\/\//i.test(t)) push('url', t);
+        else if (m) push(m[1], m[2]);
+        else return { error: `no entendí el servidor «${t}» (usa "voe:CODIGO")` };
+      } else if (x && typeof x === 'object') {
+        push(pick(x, 's', 'server', 'servidor', 'key'), pick(x, 'id', 'code', 'codigo'));
+      }
+    }
+  } else if (v && typeof v === 'object') {
+    for (const [k, val] of Object.entries(v)) (Array.isArray(val) ? val : [val]).forEach((id) => push(k, id));
+  }
+  return items.length ? { items } : { error: 'no trae servidores' };
+}
+
+function jsonEntries(data) {
+  const entries = [];
+  const errors = [];
+  const KNOWN = ['sr', 'serie', 'series', 'e', 'n', 'cap', 'capitulo', 'episodio', 'servers', 'servidores', 's', 'items', 'capitulos', 'chapters', 'episodios'];
+  let arr;
+  if (Array.isArray(data)) arr = data;
+  else if (data && typeof data === 'object') {
+    const inner = data.items || data.capitulos || data.chapters;
+    if (Array.isArray(inner)) arr = inner;
+    else if (!Object.keys(data).some((k) => KNOWN.includes(k)) && Object.values(data).every(Array.isArray)) {
+      // { "15": [ {e:1, servers:{...}}, ... ], "3": [ ... ] }
+      arr = [];
+      for (const [k, v] of Object.entries(data)) v.forEach((it) => arr.push(it && typeof it === 'object' && !Array.isArray(it) ? { sr: k, ...it } : it));
+    } else arr = [data];
+  } else return { entries, errors: ['El JSON debe ser una lista de capítulos.'] };
+
+  const walk = (list, sr0, base) =>
+    list.forEach((it, i) => {
+      const label = `${base}${i + 1}`;
+      if (!it || typeof it !== 'object' || Array.isArray(it)) return errors.push(`${label}: no es un objeto { }.`);
+      const srRaw = pick(it, 'sr', 'serie', 'series');
+      const sr = srRaw !== undefined ? String(srRaw) : sr0;
+      const kids = pick(it, 'capitulos', 'chapters', 'episodios', 'items');
+      if (Array.isArray(kids)) return walk(kids, sr, `${label}.`);
+      const eRaw = pick(it, 'e', 'n', 'cap', 'capitulo', 'episodio');
+      let n;
+      if (eRaw !== undefined) {
+        n = Number(eRaw);
+        if (!Number.isInteger(n) || n < 1 || n > 9999) return errors.push(`${label}: capítulo inválido «${eRaw}».`);
+      }
+      const sv = jsonServers(pick(it, 'servers', 'servidores', 's', 'srv'));
+      if (sv.error) return errors.push(`${label}: ${sv.error}`);
+      entries.push({ n, title: String(pick(it, 't', 'title', 'titulo') || '').slice(0, 120), sr: sr || '', items: sv.items, label: `Elemento ${label}` });
+    });
+  walk(arr, '', '');
+  return { entries, errors };
+}
+
+function masivoEntries(text) {
+  const t = String(text)
+    .replace(/^\uFEFF/, '')
+    .replace(/[“”„]/g, '"')
+    .replace(/[‘’]/g, "'")
+    .trim()
+    .replace(/^```\w*\s*/, '')
+    .replace(/\s*```$/, '')
+    .trim();
+  let data;
+  let isJson = false;
+  if (/^[[{]/.test(t)) {
+    try {
+      data = JSON.parse(t);
+      isJson = true;
+    } catch {
+      /* no es JSON: son bloques con llaves */
+    }
+  }
+  const res = isJson ? jsonEntries(data) : looseEntries(t);
+  let cur = '';
+  for (const e of res.entries) {
+    if (e.sr) cur = e.sr;
+    else if (cur) e.sr = cur; // sin -sr: misma serie que el bloque anterior
+  }
+  return res;
+}
+
+// revisa todo sin guardar: devuelve los capítulos listos y los errores (ya en HTML seguro)
+function masivoPlan(text, list) {
+  const { entries, errors } = masivoEntries(text);
+  const errs = errors.map(esc);
+  const ok = [];
+  if (entries.length > 300) errs.push('Máximo 300 capítulos por mensaje. Divídelo en dos.');
+  else {
+    for (const e of entries) {
+      if (!e.sr) {
+        errs.push(`${esc(e.label)}: falta la serie (-sr 15).`);
+        continue;
+      }
+      const r = buscarSerie(list, e.sr);
+      if (r.error) {
+        errs.push(`${esc(e.label)}: ${esc(r.error)}`);
+        continue;
+      }
+      const v = epServers(e.items);
+      if (v.error) {
+        errs.push(`${esc(e.label)}: ${v.error}`);
+        continue;
+      }
+      ok.push({ ...e, s: r.s, servers: v.servers });
+    }
+  }
+  if (!ok.length && !errs.length) errs.push('No encontré ningún capítulo en el mensaje.');
+  return { ok, errs };
+}
+
+// aplica los capítulos sobre la lista (el que llama guarda)
+function masivoApply(ok) {
+  const por = new Map();
+  let nuevos = 0;
+  let repetidos = 0;
+  const iso = new Date().toISOString();
+  for (const e of ok) {
+    const s = e.s;
+    let n = e.n;
+    if (!(n >= 1 && n <= 9999)) n = Math.max(0, ...s.episodes.map((x) => x.n)) + 1;
+    const info = por.get(s.id) || { s, nuevos: [], act: [] };
+    por.set(s.id, info);
+    const ex = s.episodes.find((x) => x.n === n);
+    const have = new Set(ex ? ex.servers.map((x) => x.embed) : []);
+    const add = [];
+    for (const sv of e.servers) {
+      if (have.has(sv.embed)) repetidos++;
+      else {
+        have.add(sv.embed);
+        add.push(sv);
+      }
+    }
+    nuevos += add.length;
+    if (ex) {
+      ex.servers = [...ex.servers, ...add].slice(0, 12);
+      if (e.title) ex.title = e.title;
+      info.act.push(n);
+    } else {
+      s.episodes.push({ n, title: e.title || '', thumb: '', servers: add, createdAt: iso });
+      info.nuevos.push(n);
+    }
+  }
+  for (const info of por.values()) info.s.episodes.sort((a, b) => a.n - b.n);
+  return { por, nuevos, repetidos };
+}
+
+async function masivoText(msg) {
+  const d = msg.document;
+  if (d && (/\.(json|txt)$/i.test(d.file_name || '') || /json|text/i.test(d.mime_type || ''))) {
+    if (d.file_size > 2000000) throw new Error('El archivo es muy grande (máximo 2 MB).');
+    const info = await tg('getFile', { file_id: d.file_id });
+    if (!info.ok) throw new Error('No pude leer el archivo de Telegram.');
+    const res = await fetch(`https://api.telegram.org/file/bot${TG_TOKEN}/${info.result.file_path}`);
+    if (!res.ok) throw new Error('No pude descargar el archivo de Telegram.');
+    return res.text();
+  }
+  return String(msg.text || msg.caption || '');
+}
+
+async function masivoRun(c, msg, body) {
+  let text;
+  try {
+    text = body !== undefined ? body : await masivoText(msg);
+  } catch (e) {
+    return show(c, `⚠️ ${esc(e.message)}`);
+  }
+  const list = await load();
+  const { ok, errs } = masivoPlan(text, list);
+  if (errs.length) {
+    await setState(c.key, { flow: 'masivo' }); // sigue esperando la versión corregida
+    const ver = errs.slice(0, 12).map((x) => `• ${x}`).join('\n');
+    const mas = errs.length > 12 ? `\n… y ${errs.length - 12} errores más.` : '';
+    return show(c, `⚠️ <b>No se guardó nada.</b> Corrige y vuelve a mandarlo (o /cancelar):\n\n${ver}${mas}`);
+  }
+  const { por, nuevos, repetidos } = masivoApply(ok);
+  await save(list);
+  await clearState(c.key);
+  const nums = numbered(list);
+  const lines = [...por.values()].map((i) => {
+    const partes = [];
+    if (i.nuevos.length) partes.push(`nuevos ${rango(i.nuevos)}`);
+    if (i.act.length) partes.push(`actualizados ${rango(i.act)}`);
+    return `• <code>#${nums.indexOf(i.s) + 1}</code> ${esc(trunc(i.s.title, 40))}: ${partes.join(' · ')}`;
+  });
+  const shown = lines.slice(0, 40).join('\n') + (lines.length > 40 ? `\n… y ${lines.length - 40} series más.` : '');
+  return show(
+    c,
+    `✅ <b>Subida masiva lista</b>\n${ok.length} capítulos en ${por.size} series\n\n${shown}\n\nServidores agregados: ${nuevos}${repetidos ? ` · repetidos omitidos: ${repetidos}` : ''}`,
+    [[B('📚 Mis series', 'ls:0')], [B('⬅️ Menú', 'm')]]
+  );
+}
+
+async function masivoCommand(c, msg, text) {
+  const raw = text.replace(/^\/masivo(@\w+)?/i, '').trim();
+  if (!raw && !msg.document) {
+    await setState(c.key, { flow: 'masivo' });
+    return show(c, MASIVO_AYUDA);
+  }
+  return masivoRun(c, msg, raw || undefined);
+}
+
+async function seriesCommand(c, text) {
+  const q = text.replace(/^\/series(@\w+)?/i, '').trim();
+  const nq = slugify(q);
+  const rows = numbered(await load())
+    .map((s, i) => ({ s, n: i + 1 }))
+    .filter((x) => !q || slugify(x.s.title).includes(nq) || x.s.slug.includes(nq));
+  if (!rows.length) return show(c, q ? `No encontré series con «${esc(q)}».` : 'Aún no hay series.');
+  const lines = rows.map((x) => `<code>#${x.n}</code> ${esc(trunc(x.s.title, 60))} · ${x.s.episodes.length} cap.`);
+  const head = `<b>Series</b> (${rows.length}) · usa el número en -sr\n`;
+  let buf = head;
+  const parts = [];
+  for (const l of lines) {
+    if (buf.length + l.length > 3500) {
+      parts.push(buf);
+      buf = '';
+    }
+    buf += `${buf && !buf.endsWith('\n') ? '\n' : ''}${l}`;
+  }
+  parts.push(buf);
+  for (const p of parts) await tg('sendMessage', { chat_id: c.chat, text: p, parse_mode: 'HTML', disable_web_page_preview: true });
+}
+
 async function onMessage(c, msg) {
   const text = String(msg.text || msg.caption || '').trim();
   if (/^\/(premium|quitarpremium|premiums)\b/i.test(text)) {
@@ -1853,6 +2169,10 @@ async function onMessage(c, msg) {
     return showMain(c);
   }
   if (/^\/ep(@\w+)?(\s|$)/i.test(text)) return epCommand(c, msg, text);
+  if (/^\/masivo(@\w+)?(\s|$)/i.test(text)) return masivoCommand(c, msg, text);
+  if (/^\/series(@\w+)?(\s|$)/i.test(text)) return seriesCommand(c, text);
+  const espera = await getState(c.key);
+  if (espera && espera.flow === 'masivo' && !text.startsWith('/')) return masivoRun(c, msg);
   const ficha = parseFicha(text);
   if (isFicha(ficha)) {
     const actual = await getState(c.key);
