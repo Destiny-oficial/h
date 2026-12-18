@@ -411,9 +411,14 @@ function hero(list) {
 
 function langNav() {
   const href = (k, v) => `/catalogo?${k}=${encodeURIComponent(v)}`;
-  return `<nav class="langs"><span>Ver:</span>${LANGS.map((l) => `<a class="tag" href="${esc(href('lang', l))}">${esc(l)}</a>`).join('')}${STATUSES.map(
+  return `<nav class="langs"><span>Ver:</span><a class="tag cat" href="/catalogo">Catálogo</a>${LANGS.map((l) => `<a class="tag" href="${esc(href('lang', l))}">${esc(l)}</a>`).join('')}${STATUSES.map(
     (t) => `<a class="tag" href="${esc(href('status', t))}">${esc(t === 'Finalizado' ? 'Finalizadas' : t)}</a>`
   ).join('')}</nav>`;
+}
+
+function arrows(id, n) {
+  if (n < 2) return '';
+  return `<div class="cbtn"><button type="button" data-car="${id}" data-dir="-1" aria-label="Anteriores">‹</button><button type="button" data-car="${id}" data-dir="1" aria-label="Siguientes">›</button></div>`;
 }
 
 function homePage(list) {
@@ -428,15 +433,15 @@ function homePage(list) {
   const eps = list
     .flatMap((s) => (s.episodes || []).map((e) => ({ ...e, series: s })))
     .sort(byNew)
-    .slice(0, 18);
-  const added = [...list].sort(byNew).slice(0, 24);
+    .slice(0, 8); // solo los últimos 8 capítulos subidos
+  const added = [...list].sort(byNew).slice(0, 12); // solo las 12 series más nuevas, en carrusel
   return layout({
     title: SITE_NAME,
     script: true,
     body: `${langNav()}
 ${hero(slides)}
-${eps.length ? `<section class="sec"><div class="sh"><h2>Episodios recientes</h2></div><div class="eps">${eps.map(epCard).join('')}</div></section>` : ''}
-<section class="sec"><div class="sh"><h2>Recientemente agregados</h2><a href="/catalogo">Ver catálogo</a></div><div class="posters">${added.map(poster).join('')}</div></section>`,
+${eps.length ? `<section class="sec"><div class="sh"><h2>Episodios recientes</h2><div class="sact">${arrows('ecar', eps.length)}</div></div><div class="ctrack ecar" id="ecar">${eps.map(epCard).join('')}</div></section>` : ''}
+<section class="sec"><div class="sh"><h2>Recientemente agregados</h2><div class="sact"><a href="/catalogo">Ver catálogo</a>${arrows('pcar', added.length)}</div></div><div class="ctrack pcar" id="pcar">${added.map(poster).join('')}</div><p class="more"><a class="btn" href="/catalogo">Ver todo el catálogo</a></p></section>`,
   });
 }
 
@@ -760,6 +765,17 @@ input::placeholder,textarea::placeholder{color:#7d74a0}
 .sh a:hover{color:var(--accent)}
 .eps{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:20px 14px}
 .ep{display:block;text-decoration:none}
+.ecar .ep{flex:0 0 calc((100% - 42px) / 4);min-width:0;scroll-snap-align:start}
+.ctrack{display:flex;gap:14px;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;overscroll-behavior-x:contain}
+.ctrack::-webkit-scrollbar{display:none}
+.pcar .poster{flex:0 0 calc((100% - 70px) / 6);min-width:0;scroll-snap-align:start}
+.sact{display:flex;gap:14px;align-items:center;align-self:flex-end;margin-bottom:12px}
+.cbtn{display:flex;gap:8px}
+.more{text-align:center;margin:26px 0 0}
+.tag.cat{border-color:var(--accent);color:var(--text)}
+.cbtn button{width:36px;height:36px;border-radius:50%;border:1px solid var(--line);background:var(--surface);color:var(--text);font-size:1.4rem;line-height:1;padding:0 0 3px;cursor:pointer}
+.cbtn button:hover:not(:disabled){border-color:var(--accent);color:var(--accent)}
+.cbtn button:disabled{opacity:.35;cursor:default}
 .eimg,.pimg,.scover{position:relative;overflow:hidden;background:var(--surface);border:1px solid var(--line);border-radius:10px}
 .eimg{aspect-ratio:16/9}
 .eimg img,.pimg img,.scover img{width:100%;height:100%;object-fit:cover;display:block}
@@ -817,7 +833,8 @@ small{color:var(--muted);font-weight:400}
 .gate{max-width:460px;margin:0 auto;padding:18vh 24px 40px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:18px}
 .gate p{color:var(--muted);margin:0}
 .gate .leave{color:var(--muted);font-size:.9rem}
-@media (max-width:640px){.eps{grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:18px 12px}.sheet{grid-template-columns:1fr}.scover{max-width:200px}.sbox{flex-basis:100%;margin-left:0}.nav{margin-left:auto}}
+@media (max-width:900px){.ecar .ep{flex-basis:calc((100% - 28px) / 3)}.pcar .poster{flex-basis:calc((100% - 42px) / 4)}}
+@media (max-width:640px){.ecar .ep{flex-basis:46%}.pcar .poster{flex-basis:30%}.cbtn{display:none}.eps{grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:18px 12px}.sheet{grid-template-columns:1fr}.scover{max-width:200px}.sbox{flex-basis:100%;margin-left:0}.nav{margin-left:auto}}
 @media (prefers-reduced-motion:no-preference){.eimg,.pimg{transition:border-color .15s}}
 `;
 
@@ -891,6 +908,45 @@ const CLIENT_JS = `
   if (!reduce && slides.length > 1) {
     setInterval(function () { if (!paused) go((cur + 1) % slides.length); }, 7000);
   }
+})();
+(function () {
+  var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  Array.prototype.forEach.call(document.querySelectorAll('.ctrack'), function (tr, n) {
+    var btns = document.querySelectorAll('[data-car="' + tr.id + '"]');
+    var prev = null;
+    var next = null;
+    Array.prototype.forEach.call(btns, function (b) { if (b.getAttribute('data-dir') === '1') next = b; else prev = b; });
+    var paused = false;
+    function maxLeft() { return tr.scrollWidth - tr.clientWidth; }
+    function step() {
+      var c = tr.children[0];
+      if (!c) return tr.clientWidth;
+      var w = c.getBoundingClientRect().width + 14;
+      return Math.max(1, Math.floor((tr.clientWidth + 14) / w + 0.01)) * w;
+    }
+    function mark() {
+      if (prev) prev.disabled = tr.scrollLeft <= 2;
+      if (next) next.disabled = tr.scrollLeft >= maxLeft() - 2;
+    }
+    function move(dir, loop) {
+      if (maxLeft() <= 2) return;
+      var to = tr.scrollLeft + dir * step();
+      if (loop && dir > 0 && tr.scrollLeft >= maxLeft() - 2) to = 0;
+      tr.scrollTo({ left: to, behavior: 'smooth' });
+    }
+    if (prev) prev.addEventListener('click', function () { paused = true; move(-1, false); });
+    if (next) next.addEventListener('click', function () { paused = true; move(1, false); });
+    tr.addEventListener('scroll', mark, { passive: true });
+    window.addEventListener('resize', mark);
+    tr.addEventListener('mouseenter', function () { paused = true; });
+    tr.addEventListener('mouseleave', function () { paused = false; });
+    tr.addEventListener('focusin', function () { paused = true; });
+    tr.addEventListener('focusout', function () { paused = false; });
+    tr.addEventListener('touchstart', function () { paused = true; }, { passive: true });
+    // el de episodios avanza cada 5 s y el de series cada 7 s (así no se mueven a la vez)
+    if (!reduce) setInterval(function () { if (!paused && !document.hidden) move(1, true); }, 5000 + n * 2000);
+    mark();
+  });
 })();
 `;
 
