@@ -16,7 +16,7 @@ const IMGBB_KEY = (() => {
 })();
 const API_TOKEN = process.env.API_TOKEN || '';
 const PER_PAGE = 24;
-const TYPES = ['Hentai', 'OVA'];
+const TYPES = ['Hentai', 'OVA', 'Adult'];
 const LANGS = ['Español', 'Japonés'];
 const STATUSES = ['Finalizado', 'En emisión'];
 
@@ -834,7 +834,26 @@ small{color:var(--muted);font-weight:400}
 .gate p{color:var(--muted);margin:0}
 .gate .leave{color:var(--muted);font-size:.9rem}
 @media (max-width:900px){.ecar .ep{flex-basis:calc((100% - 28px) / 3)}.pcar .poster{flex-basis:calc((100% - 42px) / 4)}}
-@media (max-width:640px){.ecar .ep{flex-basis:46%}.pcar .poster{flex-basis:30%}.cbtn{display:none}.eps{grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:18px 12px}.sheet{grid-template-columns:1fr}.scover{max-width:200px}.sbox{flex-basis:100%;margin-left:0}.nav{margin-left:auto}}
+@media (max-width:640px){.ecar .ep{flex-basis:46%}.pcar .poster{flex-basis:40%}.cbtn{display:none}.eps{grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:18px 12px}.sheet{grid-template-columns:1fr}.scover{max-width:200px}.sbox{flex-basis:100%;margin-left:0}.nav{margin-left:auto}}
+@media (max-width:640px){
+body{line-height:1.6}
+h1,h2,h3,.brand{letter-spacing:0}
+h1{font-size:1.7rem;line-height:1.25}
+h2{font-size:1.25rem;line-height:1.3}
+.top{position:static;background:var(--bg);gap:10px 16px;padding:12px 16px}
+.sbox input{padding:10px 14px}
+.wrap{padding-left:18px;padding-right:18px}
+.sh{flex-wrap:wrap;align-items:center;gap:2px 12px}
+.sh h2{margin:28px 0 12px}
+.sh a{white-space:nowrap}
+.sact{align-self:center;margin-bottom:0}
+.poster h3{font-size:1rem;line-height:1.35;margin-top:10px}
+.ep strong{font-size:1rem;margin-top:8px}
+.ep span{font-size:.9rem;line-height:1.4}
+.badge{font-size:.7rem;padding:2px 8px}
+.badge.r{top:32px;right:auto;left:8px}
+.foot{line-height:1.7}
+}
 @media (prefers-reduced-motion:no-preference){.eimg,.pimg{transition:border-color .15s}}
 `;
 
