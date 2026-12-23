@@ -1474,7 +1474,11 @@ const plainText = (s) =>
 
 const FICHA_LABELS = {
   titulo: 'title',
+  nombre: 'title',
   original: 'original',
+  'titulo original': 'original',
+  'titulo japones': 'original',
+  'nombre original': 'original',
   genero: 'genres',
   generos: 'genres',
   capitulo: 'chapters',
@@ -1484,6 +1488,9 @@ const FICHA_LABELS = {
   adaptacion: 'adaptation',
   fecha: 'date',
   'fecha de lanzamiento': 'date',
+  'fecha de salida': 'date',
+  'fecha de estreno': 'date',
+  salida: 'date',
   lanzamiento: 'date',
   estreno: 'date',
   estado: 'status',
@@ -1503,6 +1510,7 @@ function parseFicha(raw) {
   const found = {};
   const syn = [];
   let inSyn = false;
+  let suelta = '';
 
   for (const line0 of text.split(/\r?\n/)) {
     const line = line0.trim();
@@ -1529,11 +1537,18 @@ function parseFicha(raw) {
       inSyn = true;
       continue;
     }
-    if (inSyn) syn.push(line);
+    if (inSyn) {
+      syn.push(line);
+      continue;
+    }
+    // primera línea sin etiqueta antes de los datos: suele ser el título
+    if (!suelta && !Object.keys(found).length && /[\p{L}\p{N}]/u.test(line) && !line.startsWith('#') && line.length <= 140) suelta = line;
   }
 
   const out = {};
+  const nEtiquetas = Object.keys(found).length;
   if (found.title) out.title = found.title.slice(0, 140);
+  else if (suelta && nEtiquetas >= 2) out.title = suelta.slice(0, 140);
   if (found.original) out.original = found.original.slice(0, 200);
   if (found.genres) {
     const parts = found.genres.includes('#') ? found.genres.split(/\s+/) : found.genres.split(/[,;]+/);
@@ -1558,7 +1573,7 @@ function parseFicha(raw) {
   if (found.chapters) out.chapters = found.chapters;
   const sinopsis = syn.join('\n').replace(/\n{3,}/g, '\n\n').trim();
   if (sinopsis) out.synopsis = sinopsis.slice(0, 1500);
-  out.type = /\bova\b/i.test(`${found.title || ''} ${found.original || ''} ${found.adaptation || ''}`) ? 'OVA' : TYPES[0];
+  out.type = /\bova\b/i.test(`${out.title || ''} ${found.original || ''} ${found.adaptation || ''}`) ? 'OVA' : TYPES[0];
   return out;
 }
 
