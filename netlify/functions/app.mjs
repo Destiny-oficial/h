@@ -143,6 +143,22 @@ function uniqueSlug(list, title) {
   return slug;
 }
 
+// título sin el número final (episodio, parte, volumen) para detectar series repetidas
+const baseTitle = (t) => {
+  const sinNumero = String(t)
+    .replace(/[\s._-]*(?:(?:ep(?:isodio)?|cap(?:[ií]tulo)?|parte?|part|vol(?:umen)?|ova)\.?\s*)?(?<!\d)\d{1,3}\s*$/i, '')
+    .trim();
+  return slugify(sinNumero || t);
+};
+const trailingNumber = (t) => {
+  const m = String(t).match(/(?<!\d)(\d{1,3})\s*$/);
+  return m ? parseInt(m[1], 10) : null;
+};
+const findDuplicate = (list, title, ignoreId = '') => {
+  const b = baseTitle(title);
+  return list.find((x) => x.id !== ignoreId && baseTitle(x.title) === b) || null;
+};
+
 const byNew = (a, b) => String(b.createdAt).localeCompare(String(a.createdAt));
 // número de serie (#idsr): #1 es la más antigua y las nuevas siguen la cuenta; solo cambia si borras una
 const numbered = (list) => [...list].sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
@@ -1335,8 +1351,17 @@ async function startEdit(c, sid, code) {
   await promptStep(c, st);
 }
 
-async function startAddEp(c, sid) {
-  const st = { flow: 'addep', sid, i: 0, d: {}, panel: c.msgId, stitle: await titleOf(sid) };
+async function avisoRepetida(c, dup, n) {
+  const rows = [[B('📂 Abrir serie', `s:${dup.id}`)]];
+  if (n) rows.push([B(`➕ Agregar episodio ${n}`, `ae:${dup.id}:${n}`)]);
+  rows.push([B('⬅️ Menú', 'm')]);
+  await show(c, `⚠️ <b>${esc(dup.title)}</b> ya está en el sitio, así que no se crea otra serie.${n ? `\nSi es el episodio ${n}, agrégalo a esa serie.` : ''}`, rows);
+  await setLast(c, dup.id);
+}
+
+async function startAddEp(c, sid, n) {
+  const num = parseInt(n, 10);
+  const st = { flow: 'addep', sid, i: num >= 1 ? 1 : 0, d: num >= 1 ? { n: num } : {}, panel: c.msgId, stitle: await titleOf(sid) };
   await setState(c.key, st);
   await promptStep(c, st);
 }
@@ -1352,6 +1377,11 @@ async function startEditEp(c, sid, n, code) {
 async function finishNew(c, st) {
   const d = st.d;
   const list = await load();
+  const repetida = findDuplicate(list, d.title);
+  if (repetida) {
+    await clearState(c.key);
+    return avisoRepetida(c, repetida, trailingNumber(d.title));
+  }
   const s = {
     id: crypto.randomUUID().slice(0, 8),
     slug: uniqueSlug(list, d.title),
@@ -1403,6 +1433,13 @@ async function finishAddEp(c, st) {
 // value === undefined significa "omitir este paso"
 async function applyValue(c, st, step, value) {
   if (st.flow === 'new') {
+    if (step.k === 'title' && value !== undefined) {
+      const repetida = findDuplicate(await load(), value);
+      if (repetida) {
+        await clearState(c.key);
+        return avisoRepetida(c, repetida, trailingNumber(value));
+      }
+    }
     if (value !== undefined) st.d[step.k] = value;
     st.i += 1;
     while (NEW_ORDER[st.i] && (st.pre || []).includes(NEW_ORDER[st.i])) st.i += 1;
@@ -1581,6 +1618,12 @@ function parseFicha(raw) {
 const isFicha = (f) => Boolean(f.title && (f.genres || f.synopsis || f.status || f.year || f.studio));
 
 async function fichaStart(c, f, msg) {
+  const repetida = findDuplicate(await load(), f.title);
+  if (repetida) {
+    await avisoRepetida(c, repetida, trailingNumber(f.title));
+    await tg('deleteMessage', { chat_id: c.chat, message_id: msg.message_id });
+    return;
+  }
   const d = { title: f.title, type: f.type, lang: f.lang, status: f.status, year: f.year, genres: f.genres, synopsis: f.synopsis, original: f.original, studio: f.studio };
   let nota = '';
   const traeImagen = (Array.isArray(msg.photo) && msg.photo.length) || (msg.document && String(msg.document.mime_type || '').startsWith('image/'));
@@ -1904,7 +1947,7 @@ async function onCallback(c, data) {
     await save((await load()).filter((v) => v.id !== x));
     return showSeriesList(c, 0);
   }
-  if (op === 'ae') return startAddEp(c, x);
+  if (op === 'ae') return startAddEp(c, x, y);
   if (op === 'le') return showEpisodes(c, x);
   if (op === 'e') return showEpisode(c, x, Number(y));
   if (op === 'ee') return startEditEp(c, x, Number(y), z);
@@ -2522,6 +2565,12 @@ export default async (req, context) => {
     if (p === '/admin/serie/guardar') {
       const title = String(form.get('title') || '').trim().slice(0, 140);
       if (!title) return go(req, '/admin?m=falta');
+      const repetida = findDuplicate(list, title, form.get('id') || '');
+      if (repetida) {
+        const aviso = `Ya existe la serie «${repetida.title}». No se puede repetir; agrega el capítulo a esa serie.`;
+        const actual = form.get('id') ? list.find((x) => x.id === form.get('id')) : null;
+        return page(actual ? adminSeriePage(req, actual, aviso, true) : adminPage(req, list, aviso, true));
+      }
       let coverUp = '';
       let backUp = '';
       try {
